@@ -50,6 +50,7 @@ New to MORI? :doc:`Install it <installation>`, then work through the :doc:`quick
 
    CCO guide <MORI-CCO-GUIDE>
    Device API for FlyDSL and Triton <cco-device-api>
+   SDMA all-to-allv op <sdma-all2allv>
    Examples <cco-examples>
    Benchmarks <cco-benchmarks>
 
