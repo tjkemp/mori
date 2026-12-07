@@ -74,6 +74,8 @@ Everything hangs off `ccoSdma sdma{devComm}`, constructed per kernel.
 |---|---|
 | `put(peer, dstWin, dstOff, srcWin, srcOff, bytes, queueId)` | copy local → peer |
 | `get(peer, dstWin, dstOff, srcWin, srcOff, bytes, queueId)` | copy peer → local |
+| `put2d(peer, dstWin, dstOff, dstPitch, srcWin, srcOff, srcPitch, widthBytes, height, queueId)` | one rectangle local → peer in a single packet; `get2d` is peer → local |
+| `put2dPtr(peer, dst, dstPitch, src, srcPitch, widthBytes, height, queueId)` | `put2d` on resolved addresses (`get2dPtr` likewise), as `putPtr` is to `put` |
 | `commit<Coop>(peer, queueId)` | ring the doorbell for `Aggregate`-posted ops |
 | `quietQueue<Coop>(peer, queueId)` | wait until one queue has drained |
 | `quiet<Coop>(peer)` | wait until every queue toward `peer` has drained |
@@ -177,6 +179,29 @@ scope, which post a single copy either way.
 
 Note the two unrelated "aggregate" names: `ccoSdmaOptFlagsAggregate` batches
 doorbells, `ccoSdmaThreadSameQueue` groups lanes.
+
+## 2D copies
+
+`put2d` / `get2d` copy one rectangle, `height` rows of `widthBytes`, with each
+buffer's own row pitch: offsets locate the rectangle's first byte. They take the
+same Coop and signal template arguments as `put`, but of the opt flags only
+`ccoSdmaOptFlagsAggregate`. At thread scope, lanes on the same `(peer, queueId)`
+post as one batch with one signal.
+
+`put2dPtr` / `get2dPtr` take resolved addresses instead of windows, for a source
+or destination that is not in a window (a framework's tensor, say): `dst` is the
+rectangle's first byte in `peer`'s memory as mapped here (`ccoGetLsaPeerPtr`),
+`src` a local address (mirrored for `get2dPtr`). Nothing checks them, as for
+`putPtr`. FlyDSL: `Sdma.put2d_ptr` / `get2d_ptr`, with `local_signal`,
+`remote_signal` and `aggregate` as keywords.
+
+```cpp
+// lane p: rows of a local tensor into peer p's window, column block `me`; the
+// receiver waits on the signal alone
+sdma.put2dPtr<ccoCoopThread, false, /*remoteSignal=*/true>(
+    p, ccoGetLsaPeerPtr(dstWin, p, me * colBytes), dstPitch, src + p * rows * width, width,
+    width, rows, q);
+```
 
 ## Completion
 

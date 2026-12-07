@@ -43,6 +43,9 @@
 //   aggregate   four rects posted without the doorbell, then commit()
 //   ring_wrap   thousands of small rects interleaved with 1-unit linear puts,
 //               so runs start at every unit alignment and wrap the ring
+//   put2d_ptr   put2dPtr from a plain hipMalloc source (no window) with a remote
+//               signal on queue 1; the receiver waits on the signal alone
+//   get2d_ptr   get2dPtr on resolved addresses
 //
 // Requires MORI_ENABLE_SDMA=1; otherwise the comm has no SDMA queues and the
 // test SKIPs.
@@ -209,6 +212,28 @@ __global__ void RingWrapKernel(ccoWindowDevice* src, ccoWindowDevice* dst, ccoDe
   sdma.quiet(p);
 }
 
+// put2d_ptr: lane 0 of block p sends rect r of `raw` (a plain allocation laid
+// out like the source matrix) to peer p, signalling p on queue 1. No quiet: the
+// receiver's wait on the signal is what orders its check after the data.
+__global__ void Put2DPtrKernel(const uint8_t* raw, ccoWindow_t dst, Rect r, ccoDevComm dc) {
+  ccoSdma sdma{dc};
+  const int p = blockIdx.x;
+  if (p == dc.rank || threadIdx.x != 0) return;
+  sdma.put2dPtr<ccoCoopThread, false, true>(p, ccoGetLsaPeerPtr(dst, p, DstOff(dc.rank, r)),
+                                            DST_PITCH, const_cast<uint8_t*>(raw) + SrcOff(r),
+                                            SRC_PITCH, r.w, r.h, 1);
+}
+
+// get2d_ptr: lane 0 of block p pulls peer p's rect into our slot p.
+__global__ void Get2DPtrKernel(ccoWindow_t src, ccoWindow_t dst, Rect r, ccoDevComm dc) {
+  ccoSdma sdma{dc};
+  const int p = blockIdx.x;
+  if (p == dc.rank || threadIdx.x != 0) return;
+  sdma.get2dPtr(p, ccoGetLocalPtr(dst, DstOff(p, r)), DST_PITCH,
+                ccoGetLsaPeerPtr(src, p, SrcOff(r)), SRC_PITCH, r.w, r.h);
+  sdma.quiet(p);
+}
+
 // Check slot s (written by sender `owner`): paint the rects onto a SENTINEL
 // image and compare, so bytes outside every rect must be untouched.
 static bool CheckSlot(const std::vector<uint8_t>& host, int s, int owner,
@@ -343,12 +368,12 @@ int run_test(int rank, int nranks, const ccoUniqueId& uid) {
     }
     // mixed_queues. Remote signals never reset, so the expected count per
     // (sender, queue) is warp_batch's queue-0 signals plus one per wavefront
-    // that has a lane sending to us on that queue.
+    // that has a lane sending to us on that queue. put2d_ptr adds to it.
+    std::vector<uint64_t> expected(size_t(nranks) * 2, 0);
     {
       int warpSize = 64;
       HIP_CHECK(hipDeviceGetAttribute(&warpSize, hipDeviceAttributeWarpSize, rank % numDevices));
       const uint32_t nq = devComm.sdma.sdmaNumQueue;
-      std::vector<uint64_t> expected(size_t(nranks) * 2, 0);
       for (int s = 0; s < nranks; s++) {
         if (s == rank) continue;
         expected[s * 2 + 0] = 64 / warpSize;  // from warp_batch
@@ -406,6 +431,34 @@ int run_test(int rank, int nranks, const ccoUniqueId& uid) {
       for (uint32_t i = 0; i < WRAP_ITERS; i += 3)
         rects.push_back(Rect{0, i % DST_ROWS, WRAP_SIDE_X, i % DST_ROWS, 32, 1});
       ok &= checkAll("ring_wrap", rects);
+    }
+    // put2d_ptr: odd origin and width, from a source outside any window.
+    {
+      const Rect r{37, 11, 129, 5, 1000, 37};
+      uint8_t* raw = nullptr;
+      HIP_CHECK(hipMalloc(&raw, srcBytes));
+      HIP_CHECK(hipMemcpy(raw, srcBuf, srcBytes, hipMemcpyDeviceToDevice));
+      for (int s = 0; s < nranks; s++)
+        if (s != rank) expected[s * 2 + 1]++;
+      uint64_t* dExpected = nullptr;
+      HIP_CHECK(hipMalloc(&dExpected, expected.size() * sizeof(uint64_t)));
+      HIP_CHECK(hipMemcpy(dExpected, expected.data(), expected.size() * sizeof(uint64_t),
+                          hipMemcpyHostToDevice));
+      reset();
+      Put2DPtrKernel<<<nranks, 64, 0, stream>>>(raw, dstWin, r, devComm);
+      WaitSignals2Kernel<<<1, 64, 0, stream>>>(devComm, dExpected);
+      fetch();
+      ok &= checkAll("put2d_ptr", {r});
+      HIP_CHECK(hipFree(dExpected));
+      HIP_CHECK(hipFree(raw));
+    }
+    // get2d_ptr
+    {
+      const Rect r{200, 3, 64, 300, 4000, 129};
+      reset();
+      Get2DPtrKernel<<<nranks, 64, 0, stream>>>(srcWin, dstWin, r, devComm);
+      fetch();
+      ok &= checkAll("get2d_ptr", {r});
     }
 
     HIP_CHECK(hipStreamDestroy(stream));

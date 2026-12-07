@@ -107,7 +107,10 @@ CCO_DEVICE_FUNCTIONS (one scalar ABI table)
   `aggregate` + `commit`, `signal_per_copy`, `same_queue`). A signal bumps
   `signal_slot(<sender lsa rank>, qid)` -- ours for `local_signal`, the peer's
   for `remote_signal` -- which `wait_signal` polls; `quiet / quiet_queue` drain
-  regardless. See example 07.
+  regardless. `put2d / get2d` (window + offset) and `put2d_ptr / get2d_ptr`
+  (resolved addresses) copy a rectangle of `height` rows of `width` bytes with a
+  row pitch on each side, in one packet, with the same keywords (`coop`,
+  `local_signal`, `remote_signal`, `aggregate`). See example 07.
 
 ## Build & run
 

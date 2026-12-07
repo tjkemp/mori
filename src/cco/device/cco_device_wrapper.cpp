@@ -509,6 +509,31 @@ CCO_DEF_SDMA_PUT_BROADCAST(warp, ccoCoopWarp)
 CCO_DEF_SDMA_PUT_BROADCAST(block, ccoCoopBlock)
 #undef CCO_DEF_SDMA_PUT_BROADCAST
 
+// ccoSdma::put2dPtr / get2dPtr: a rectangle on resolved addresses (dst and src as
+// for cco_sdma_{put,get}_ptr). dP/sP/w/h cross the FFI as int32, as for the
+// window 2D wrappers. `flags` is the SdmaFlags subset the 2D calls take, the
+// broadcast's: AGGREGATE | LOCAL_SIGNAL | REMOTE_SIGNAL; any other bit traps.
+#define CCO_DEF_SDMA_XFER2D_PTR(OP, CPP_OP, TAG, COOP)                                          \
+  CCO_DEV int cco_sdma_##OP##2d_ptr__##TAG(uint64_t dc, int peer, uint64_t dst, int dP,         \
+                                           uint64_t src, int sP, int w, int h, int qid,         \
+                                           int flags) {                                         \
+    Sdma sdma{*AsDevComm(dc)};                                                                  \
+    SdmaBroadcastWithFlags(flags, [&](auto local, auto remote, auto opt) {                      \
+      sdma.CPP_OP<COOP, decltype(local)::value, decltype(remote)::value, decltype(opt)::value>( \
+          peer, reinterpret_cast<void*>(dst), static_cast<uint32_t>(dP),                        \
+          reinterpret_cast<void*>(src), static_cast<uint32_t>(sP), static_cast<uint32_t>(w),    \
+          static_cast<uint32_t>(h), qid);                                                       \
+    });                                                                                         \
+    return 0;                                                                                   \
+  }
+CCO_DEF_SDMA_XFER2D_PTR(put, put2dPtr, thread, ccoCoopThread)
+CCO_DEF_SDMA_XFER2D_PTR(put, put2dPtr, warp, ccoCoopWarp)
+CCO_DEF_SDMA_XFER2D_PTR(put, put2dPtr, block, ccoCoopBlock)
+CCO_DEF_SDMA_XFER2D_PTR(get, get2dPtr, thread, ccoCoopThread)
+CCO_DEF_SDMA_XFER2D_PTR(get, get2dPtr, warp, ccoCoopWarp)
+CCO_DEF_SDMA_XFER2D_PTR(get, get2dPtr, block, ccoCoopBlock)
+#undef CCO_DEF_SDMA_XFER2D_PTR
+
 // Fused wait + put: ccoSdma::postWaitMemPutPtr (POLL_REGMEM, COPY and its
 // signals in one reservation, one doorbell). Thread scope only. `flags`:
 // LOCAL_SIGNAL / REMOTE_SIGNAL / AGGREGATE; other bits trap, as does a bad cmp.

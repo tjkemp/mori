@@ -687,6 +687,112 @@ class Sdma:
             aggregate,
         )
 
+    def put2d_ptr(
+        self,
+        peer,
+        dst_ptr,
+        dst_pitch,
+        src_ptr,
+        src_pitch,
+        width_bytes,
+        height,
+        qid,
+        *,
+        coop=CoopScope.THREAD,
+        local_signal=False,
+        remote_signal=False,
+        aggregate=False,
+    ):
+        """:meth:`put2d` on resolved addresses, as :meth:`put_ptr` is to :meth:`put`:
+        ``dst_ptr`` (the rectangle's first byte) is ``peer``'s memory as mapped here
+        (``Window.lsa_ptr``), ``src_ptr`` ours, e.g. a tensor outside any window.
+        ``remote_signal`` bumps the peer's ``signal_slot(<our lsa rank>, qid)``
+        once the rectangle has landed. Neither address is checked."""
+        self._xfer2d_ptr(
+            raw.SDMA_PUT2D_PTR,
+            peer,
+            dst_ptr,
+            dst_pitch,
+            src_ptr,
+            src_pitch,
+            width_bytes,
+            height,
+            qid,
+            coop,
+            local_signal,
+            remote_signal,
+            aggregate,
+        )
+
+    def get2d_ptr(
+        self,
+        peer,
+        dst_ptr,
+        dst_pitch,
+        src_ptr,
+        src_pitch,
+        width_bytes,
+        height,
+        qid,
+        *,
+        coop=CoopScope.THREAD,
+        local_signal=False,
+        remote_signal=False,
+        aggregate=False,
+    ):
+        """Peer -> local counterpart of :meth:`put2d_ptr`: ``dst_ptr`` ours,
+        ``src_ptr`` ``peer``'s memory as mapped here. Neither is checked."""
+        self._xfer2d_ptr(
+            raw.SDMA_GET2D_PTR,
+            peer,
+            dst_ptr,
+            dst_pitch,
+            src_ptr,
+            src_pitch,
+            width_bytes,
+            height,
+            qid,
+            coop,
+            local_signal,
+            remote_signal,
+            aggregate,
+        )
+
+    def _xfer2d_ptr(
+        self,
+        table,
+        peer,
+        dst_ptr,
+        dst_pitch,
+        src_ptr,
+        src_pitch,
+        width_bytes,
+        height,
+        qid,
+        coop,
+        local_signal,
+        remote_signal,
+        aggregate,
+    ):
+        coop = _const(coop, "coop")
+        table[_COOP_TAG[coop]](
+            self.dev_comm,
+            peer,
+            dst_ptr,
+            dst_pitch,
+            src_ptr,
+            src_pitch,
+            width_bytes,
+            height,
+            qid,
+            sdma_flags(
+                coop,
+                local_signal=_const(local_signal, "local_signal"),
+                remote_signal=_const(remote_signal, "remote_signal"),
+                aggregate=_const(aggregate, "aggregate"),
+            ),
+        )
+
     # post_wait_mem / post_wait_signal / put_broadcast mirror ccoSdma's, with its
     # template arguments as compile-time keywords (coop, aggregate, and for the
     # broadcast local_signal / remote_signal). They post from ONE issuer: thread
